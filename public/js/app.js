@@ -37,6 +37,10 @@ function fmtMoney(n) {
   return '₹' + val.toFixed(2);
 }
 
+function fmtMaybeMoney(n) {
+  return n == null ? '—' : fmtMoney(n);
+}
+
 function loadDashboardSummary() {
   get('/api/reports/dashboard', function (data) {
     if (!data || !data.summary) return;
@@ -65,14 +69,27 @@ function loadDashboardSummary() {
 
     if (s.reconciliationMismatchCount > 0) {
       alertBtn.className = 'alert-chip';
-      alertText.textContent = s.reconciliationMismatchCount + ' Invoice GST Mismatches (Δ ' + fmtMoney(s.reconciliationTotalDelta) + ')';
+      alertText.textContent = s.reconciliationMismatchCount + ' Invoice GST Mismatches (verified total variance ' + fmtMaybeMoney(s.reconciliationTotalDelta) + ')';
       badgeAudit.className = 'tab-badge warn';
       badgeAudit.textContent = s.reconciliationMismatchCount;
+    } else if (s.reconciliationUnverifiedCount > 0 && s.reconciliationEstimateMatchCount === s.reconciliationUnverifiedCount) {
+      alertBtn.className = 'alert-chip ok';
+      alertText.textContent = s.reconciliationEstimateMatchCount + ' Historical Invoices Match Current HSN Rates; Original Rates Were Not Saved';
+      badgeAudit.className = 'tab-badge warn';
+      badgeAudit.textContent = s.reconciliationUnverifiedCount;
+    } else if (s.reconciliationUnverifiedCount > 0) {
+      alertBtn.className = 'alert-chip';
+      alertText.textContent = s.reconciliationUnverifiedCount + ' Invoices Cannot Be Independently Verified';
+      badgeAudit.className = 'tab-badge warn';
+      badgeAudit.textContent = s.reconciliationUnverifiedCount;
     } else {
       alertBtn.className = 'alert-chip ok';
       alertText.textContent = 'Invoices & Ledger Balanced';
       badgeAudit.className = 'tab-badge ok';
       badgeAudit.textContent = 'OK';
+    }
+    if (s.reconciliationMismatchCount > 0 && s.reconciliationUnverifiedCount > 0) {
+      alertText.textContent += ' · ' + s.reconciliationUnverifiedCount + ' Invoices Cannot Be Independently Verified';
     }
   });
 }
@@ -390,34 +407,60 @@ function loadGstReconciliation() {
     var pill = document.getElementById('recon-summary-pill');
     if (data.mismatchCount > 0) {
       pill.className = 'status-pill cancelled';
-      pill.textContent = data.mismatchCount + ' of ' + data.totalChecked + ' Orders Mismatched (Δ ' + fmtMoney(data.totalDelta) + ')';
+      pill.textContent = data.mismatchCount + ' of ' + data.totalChecked + ' Orders Mismatched (verified total variance ' + fmtMaybeMoney(data.totalDelta) + ')';
     } else {
       pill.className = 'status-pill completed';
       pill.textContent = 'All ' + data.totalChecked + ' Active Invoices Balanced';
     }
 
     var html = '';
+    if (data.mismatchCount === 0 && data.unverifiedCount > 0) {
+      pill.className = 'status-pill pending';
+      pill.textContent = data.unverifiedCount + ' Invoices Cannot Be Independently Verified';
+    }
+    if (data.mismatchCount > 0 && data.unverifiedCount > 0) {
+      pill.textContent += ' · ' + data.unverifiedCount + ' Invoices Cannot Be Independently Verified';
+    }
+
     for (var i = 0; i < data.rows.length; i++) {
       var r = data.rows[i];
-      var badge = r.matched
-        ? '<span class="status-pill completed">Matched</span>'
-        : '<span class="status-pill cancelled">Mismatch</span>';
+      var badge = r.mismatch
+        ? (r.estimated
+          ? '<span class="status-pill pending">Estimate differs</span>'
+          : '<span class="status-pill cancelled">Mismatch</span>')
+        : (!r.reconciled
+          ? '<span class="status-pill pending">Unverified</span>'
+          : '<span class="status-pill completed">Matched</span>');
 
-      var deltaStr = (r.delta > 0 ? '+' : '') + fmtMoney(r.delta);
-      var deltaStyle = r.matched ? 'color:#15803d' : 'color:#b91c1c;font-weight:700';
+      var deltaStr = r.delta == null ? '—' : (r.delta > 0 ? '+' : '') + fmtMoney(r.delta);
+      var varianceParts = [];
+      if (r.delta != null) varianceParts.push('Total ' + (r.delta > 0 ? '+' : '') + fmtMoney(r.delta));
+      if (r.subtotalDelta != null && Math.abs(r.subtotalDelta) >= 0.01) {
+        varianceParts.push('Subtotal ' + (r.subtotalDelta > 0 ? '+' : '') + fmtMoney(r.subtotalDelta));
+      }
+      if (r.discountDelta != null && Math.abs(r.discountDelta) >= 0.01) {
+        varianceParts.push('Discount ' + (r.discountDelta > 0 ? '+' : '') + fmtMoney(r.discountDelta));
+      }
+      if (r.arithmeticDelta != null && Math.abs(r.arithmeticDelta) >= 0.01) {
+        varianceParts.push('Arithmetic ' + (r.arithmeticDelta > 0 ? '+' : '') + fmtMoney(r.arithmeticDelta));
+      }
+      var deltaStr = varianceParts.length ? varianceParts.join(' · ') : '—';
+      var deltaStyle = r.mismatch
+        ? (r.estimated ? 'color:#a16207;font-weight:700' : 'color:#b91c1c;font-weight:700')
+        : (r.reconciled ? 'color:#15803d' : 'color:#64748b');
 
       html += '<tr>' +
         '<td><a class="btn-link" href="/orders/' + r.orderId + '/invoice" target="_blank">#' + r.orderId + ' &nearr;</a></td>' +
         '<td>' + r.date + '</td>' +
         '<td>' + r.customer + '</td>' +
         '<td>' + (r.coupon ? '<span class="gst-badge">' + r.coupon + '</span>' : '-') + '</td>' +
-        '<td class="r">' + fmtMoney(r.ledgerSubtotal) + '</td>' +
-        '<td class="r">-' + fmtMoney(r.ledgerDiscount) + '</td>' +
-        '<td class="r">' + fmtMoney(r.ledgerTax) + '</td>' +
-        '<td class="r"><strong>' + fmtMoney(r.ledgerTotal) + '</strong></td>' +
-        '<td class="r">-' + fmtMoney(r.invoiceDiscount) + '</td>' +
-        '<td class="r">' + fmtMoney(r.invoiceTax) + '</td>' +
-        '<td class="r"><strong>' + fmtMoney(r.invoiceTotal) + '</strong></td>' +
+        '<td class="r">' + fmtMaybeMoney(r.ledgerSubtotal) + '</td>' +
+        '<td class="r">-' + fmtMaybeMoney(r.ledgerDiscount) + '</td>' +
+        '<td class="r">' + fmtMaybeMoney(r.ledgerTax) + '</td>' +
+        '<td class="r"><strong>' + fmtMaybeMoney(r.ledgerTotal) + '</strong></td>' +
+        '<td class="r">-' + fmtMaybeMoney(r.invoiceDiscount) + '</td>' +
+        '<td class="r">' + fmtMaybeMoney(r.invoiceTax) + '</td>' +
+        '<td class="r"><strong>' + fmtMaybeMoney(r.invoiceTotal) + '</strong></td>' +
         '<td class="r" style="' + deltaStyle + '">' + deltaStr + '</td>' +
         '<td>' + badge + '</td>' +
         '</tr>';

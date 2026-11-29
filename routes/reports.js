@@ -3,6 +3,7 @@ var config = require('../config');
 var store = require('../lib/store');
 var reports = require('../lib/reports');
 var pricing = require('../lib/pricing');
+var tax = require('../lib/tax');
 var coupons = require('../lib/coupons');
 
 var router = express.Router();
@@ -41,6 +42,7 @@ router.post('/pricing/preview', function (req, res) {
         id: p.id,
         name: p.name,
         hsn: p.hsn,
+        gstRate: tax.getRateForItem(p),
         price: p.price,
         qty: Number(rawItems[i].qty)
       });
